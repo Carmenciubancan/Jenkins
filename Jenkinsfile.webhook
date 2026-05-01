@@ -1,0 +1,12 @@
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            steps {
+                echo "Triggered by GitLab webhook"
+                sh 'mvn -version'
+                sh 'mvn clean package'
+            }
+        }
+    }
+}

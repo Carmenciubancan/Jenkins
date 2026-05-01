@@ -1,0 +1,63 @@
+@Library('jenkins-shared-library') _
+
+pipeline {
+    agent any
+    environment {
+        IMAGE_REPO = "your-dockerhub-username/java-maven-app"
+        GIT_CRED_ID = "gitlab-push-token"
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+        stage('Bump Version') {
+            steps {
+                script {
+                    def current = sh(script: "mvn -q -DforceStdout help:evaluate -Dexpression=project.version", returnStdout: true).trim()
+                    sh "mvn -q versions:parse-version versions:set -DnewVersion=\${parsedVersion.majorVersion}.\${parsedVersion.minorVersion}.\${parsedVersion.nextIncrementalVersion} -DgenerateBackupPoms=false"
+                    def next = sh(script: "mvn -q -DforceStdout help:evaluate -Dexpression=project.version", returnStdout: true).trim()
+                    env.APP_VERSION = next
+                    echo "Version bumped: ${current} -> ${next}"
+                }
+            }
+        }
+        stage('Build JAR') {
+            steps {
+                buildJar()
+            }
+        }
+        stage('Build Image') {
+            steps {
+                script {
+                    def imageTag = "${IMAGE_REPO}:${env.APP_VERSION}"
+                    buildImage(imageTag)
+                    env.IMAGE_TAG = imageTag
+                }
+            }
+        }
+        stage('Push Image') {
+            steps {
+                dockerLogin()
+                dockerPush(env.IMAGE_TAG)
+            }
+        }
+        stage('Commit Version Bump') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: env.GIT_CRED_ID, passwordVariable: 'GIT_PASS', usernameVariable: 'GIT_USER')]) {
+                    sh "git config user.email 'ci@example.com'"
+                    sh "git config user.name 'jenkins-ci'"
+                    sh "git add pom.xml"
+                    sh "git commit -m 'ci: bump version to ${env.APP_VERSION} [ci skip]'"
+                    sh "git push https://${GIT_USER}:${GIT_PASS}@${env.GIT_URL.split('://')[1]} HEAD:${env.BRANCH_NAME}"
+                }
+            }
+        }
+    }
+    post {
+        always {
+            sh 'mvn -q versions:revert || true'
+        }
+    }
+}
